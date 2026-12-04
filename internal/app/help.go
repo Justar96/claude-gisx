@@ -20,7 +20,7 @@ func helpScreen() {
 		{"help", "this screen"},
 	})
 	section("ENV", []helpItem{
-		{"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "auto-compact window; the context bar fills to the compaction point"},
+		{"CLAUDE_CODE_AUTO_COMPACT_WINDOW", "auto-compact window; the context bar measures against it"},
 		{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "compact at this % of the window; the bar follows it"},
 		{"DISABLE_COMPACT", "disables auto-compact; statusline shows a dim compact:off badge"},
 		{"CLAUDE_GISX_RECACHE_WARN", "prefix size (tokens) at which a cold cache suggests /compact; default 100000"},

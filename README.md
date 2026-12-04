@@ -3,7 +3,7 @@
 A rich, dynamic statusline for [Claude Code](https://docs.claude.com/en/docs/claude-code) — single self-contained binary, no runtime deps.
 
 ```
-Opus 4.8/high · ████████▌░ 86%/347k · myproject:main · 42m · $1.20 · +128 -31 · PR #42
+Opus 4.8/high · ██████▏░░▒ 62%/400k · myproject:main · 42m · $1.20 · +128 -31 · PR #42
 ctx messages 224.8k · tools 28.3k · skills 10.0k · system 2.8k · free 100.0k · buffer 33.0k
 cache warm 25m of 1h left · hit 96% · in 1.5M (1.4M read, 80.0k write, 2.0k uncached) · out 15.1k · daily 15.7M ▼47%
 5h 32% ↻ 3h 12m · 7d 8% ↻ 5d 2h · Fable 61% ↻ 5d 2h · extra $4.20/$20.00
@@ -77,8 +77,8 @@ $ claude-gisx
 
 ## Features
 
-- **Model-aware context bar** — single `pct%/Nk` reading sized to the live `context_window.context_window_size` (so a 200k Haiku shows `42%/200k` and a 1M Opus shows `28%/1M`). Clean, mark-free bar in one solid color that matches the percentage and changes as a whole when usage crosses a threshold. Ten cells wide, filled in eighth-cell steps, so it moves every 1.25% rather than every 10%. Since the label carries the window size, a `(1M context)` suffix on the model name is dropped
-- **Auto-compact aware** — with an auto-compact window or percentage configured, the bar measures the runway to the point where Claude Code compacts (`86%/347k` = 86% of the way to compaction), read from the same env vars and settings Claude Code uses. See [Auto-compact](#auto-compact)
+- **Model-aware context bar** — single `pct%/Nk` reading, sized to the window Claude Code measures against: its auto-compact window, else the model's context window (so a 200k Haiku shows `42%/200k` and a 1M Opus on auto shows `62%/400k`). Clean, mark-free bar in one solid color that matches the percentage and changes as a whole when usage crosses a threshold. Ten cells wide, filled in eighth-cell steps, so it moves every 1.25% rather than every 10%. Since the label carries the window size, a `(1M context)` suffix on the model name is dropped
+- **Auto-compact aware** — the percentage is the one Claude Code reports, of the window it compacts in, from the same env vars and settings Claude Code uses, or the window it picks itself on auto. Empty cells past the compaction point are the autocompact buffer, drawn `▒`. See [Auto-compact](#auto-compact)
 - **Dynamic color coding** — green / cyan / orange / yellow / red based on usage thresholds
 - **Rate limit tracking** — line 3: 5-hour and 7-day usage with time-to-reset, plus any per-model quota your plan tracks separately (e.g. `Fable 61% ↻ 5d 2h`). Behind a Claude apps gateway, the `spend` limit from `rate_limits.spend_limit` joins them (it can pass 100%). Per-model quotas and extra credits come from the usage API, refreshed every 60s by a detached background process; renders show the cached figures and never wait on it
 - **Daily token trend** — `daily 15.7M ▼47%` closes the session line (line 2): the newest day of `dailyModelTokens` in `~/.claude/stats-cache.json`, against the daily average of the 7 days before it (green `▲` up, dim `▼` down). Measured against that cache's own newest date and hidden once it's >10 days stale, since Claude Code only refreshes it when you open `/usage`
@@ -126,7 +126,7 @@ rm ~/.local/bin/claude-gisx       # or %LOCALAPPDATA%\Programs\claude-gisx on Wi
 
 The status line's payload says how full the context window is, never what fills it. Claude Code gives that breakdown only to [mods](https://code.claude.com/docs/en/plugins/mods/overview), so claude-gisx carries a small one, `mods/gisx`, built into the binary. `claude-gisx setup` copies it to `~/.claude/skills/gisx/`, where Claude Code 2.1.287+ loads it as `gisx@skills-dir` in the next session.
 
-After each turn that moved the context window, the mod reads `$.session.usage({ breakdown: 'summary' })`, which Claude Code computes locally with no API call, and pipes it to `claude-gisx ingest`. That writes it beside the session in `~/.claude/cache/statusline-context-<session>.json`, and the next render colors the context bar from it. The colors trail the live fill by one turn at most. The same data gives the bar the point where auto-compact fires as Claude Code itself works it out, which wins over gisx's reading of the settings.
+After each turn that moved the context window, the mod reads `$.session.usage({ breakdown: 'summary' })`, which Claude Code computes locally with no API call, and pipes it to `claude-gisx ingest`. That writes it beside the session in `~/.claude/cache/statusline-context-<session>.json`, and the next render colors the context bar from it. The colors trail the live fill by one turn at most. The same data gives the bar the window Claude Code picked when it's on auto, and the point where auto-compact fires as Claude Code itself works it out.
 
 - The mod calls the binary by the absolute path `setup` wrote into `hooks/env.ts`, so it doesn't depend on Claude Code's `PATH`.
 - `setup` replaces the folder in one rename, so a session never loads half of it, and leaves it alone when nothing changed. It never touches a `gisx` plugin it didn't write: the manifest carries `"metadata": { "installedBy": "claude-gisx" }`.
@@ -136,10 +136,10 @@ After each turn that moved the context window, the mod reads `$.session.usage({ 
 ## Context bar legend
 
 ```
-██▊░░░░░░░ 28%/1M
+██████▏░░▒ 62%/400k
 ```
 
-The context window is the only bar on the statusline. With no auto-compact setting it's sized to the live `context_window.context_window_size`, so a Haiku 200k session shows `42%/200k` and an Opus 1M session shows `28%/1M`. With one, it's sized to the compaction point instead — see below.
+The context window is the only bar on the statusline. It's sized to the window Claude Code measures the context against: the auto-compact window, or the model's context window when auto-compact is off or the window covers it. A Haiku 200k session shows `42%/200k`; an Opus 1M session on auto shows `62%/400k`. The `▒` cells are the autocompact buffer — see below.
 
 The whole fill takes one color, the same as the percentage beside it, and switches all at once at each threshold:
 
@@ -153,20 +153,20 @@ The whole fill takes one color, the same as the percentage beside it, and switch
 
 ## Auto-compact
 
-When auto-compact is configured, the bar's 100% is the token count at which Claude Code compacts, and the label shows that count: `86%/347k` means 86% of the way to compaction. It's the same figure Claude Code's own "% left until auto-compact" is measured against.
+Claude Code measures the context against its auto-compact window, not the model's full context window, and so does the bar: `62%/400k` is 62% of a 400k window. It's the same percentage Claude Code puts in the status line payload (`context_window.used_percentage`) and the same window `/context` draws. On a 1M Opus left on "auto", that window is 400k, not 1M.
 
-The compaction point is worked out the way Claude Code (v2.1.299) does it:
+The window and the compaction point are worked out the way Claude Code (v2.1.336) does it:
 
-- **Window** — `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` from settings (what `/autocompact` writes): `modelSettings.<model>.autoCompactWindow` beats the top-level value, and `~/.claude/settings.json`, `<project>/.claude/settings.json` and `<project>/.claude/settings.local.json` are merged in that order. Clamped to at least 100k and at most the model's context window.
-- **Threshold** — window − 13k, or window × `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`% if that's lower. A percentage with no window applies to the model's full context window.
+- **Window** — `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else `autoCompactWindow` from settings (what `/autocompact` writes): `modelSettings.<model>.autoCompactWindow` beats the top-level value, and `~/.claude/settings.json`, `<project>/.claude/settings.json` and `<project>/.claude/settings.local.json` are merged in that order. Clamped to at least 100k and at most the model's context window. On `"auto"` (or unset), Claude Code picks a window per model and doesn't write it anywhere, so gisx takes it from the [gisx mod](#the-gisx-mod)'s copy of `/context`, or failing that, from the payload's tokens and percentage, which pin it down to a round size.
+- **Threshold** — window − 20k kept for the reply − 13k, so a 400k window compacts at 367k. With `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` set, (window − 20k) × that percentage if it's lower.
 
-With neither set (or `"auto"`), Claude Code compacts at a window it tunes per model and doesn't expose, so the bar shows the raw context window. `DISABLE_COMPACT` or `DISABLE_AUTO_COMPACT` shows a dim `compact:off` next to the bar.
+The empty cells past the threshold are the autocompact buffer `/context` shows, drawn `▒` instead of `░`: `██████▏░░▒`. On a 1M window the buffer is under half a cell, so it doesn't show. `DISABLE_COMPACT` or `DISABLE_AUTO_COMPACT` shows a dim `compact:off` next to the bar.
 
 ```bash
-# On a 1M model, compact around 360k: the bar reads against 347k.
+# On a 1M model, compact around 360k: the bar reads against 360k and compacts at 327k.
 CLAUDE_CODE_AUTO_COMPACT_WINDOW=360000 claude
 
-# Compact at 80% of the model's full context.
+# Compact at 80% of the window's usable part.
 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80 claude
 ```
 

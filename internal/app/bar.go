@@ -12,7 +12,9 @@ var partials = [8]string{"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
 // number, so the eye goes straight to how much context is left. The fill is
 // one solid color, the same as the percentage beside it, and the whole bar
 // changes color at once when usage crosses a threshold (see pctColor).
-func ctxBar(pctUsed int) string {
+// compactAt is where auto-compact fires, in permille of the window; 0 when
+// it never does.
+func ctxBar(pctUsed, compactAt int) string {
 	p := clampi(pctUsed, 0, 100)
 	eighths := (p * barWidth * 8) / 100
 	full, part := eighths/8, eighths%8
@@ -23,7 +25,23 @@ func ctxBar(pctUsed int) string {
 		b.WriteString(partials[part])
 		cells++
 	}
-	b.WriteString(dimGray + strings.Repeat("░", barWidth-cells) + reset)
+	b.WriteString(emptyCells(cells, compactAt) + reset)
+	return b.String()
+}
+
+// emptyCells draws the unfilled cells from cell from on. A cell whose middle
+// lies past the compaction point is the autocompact buffer /context shows:
+// room the conversation never reaches, so it gets a shade of its own.
+func emptyCells(from, compactAt int) string {
+	var b strings.Builder
+	b.WriteString(dimGray)
+	for i := from; i < barWidth; i++ {
+		if compactAt > 0 && (2*i+1)*1000 > 2*barWidth*compactAt {
+			b.WriteString("▒")
+		} else {
+			b.WriteString("░")
+		}
+	}
 	return b.String()
 }
 
@@ -34,9 +52,9 @@ func ctxBar(pctUsed int) string {
 // proportional: on ten cells a floor of one per category would hand a few
 // hundred tokens of agents the same cell as 200k of messages, so the small
 // ones don't show.
-func ctxBarBy(pctUsed int, segs []ctxSeg) string {
+func ctxBarBy(pctUsed, compactAt int, segs []ctxSeg) string {
 	if len(segs) == 0 {
-		return ctxBar(pctUsed)
+		return ctxBar(pctUsed, compactAt)
 	}
 	p := clampi(pctUsed, 0, 100)
 	eighths := (p * barWidth * 8) / 100
@@ -65,7 +83,6 @@ func ctxBarBy(pctUsed int, segs []ctxSeg) string {
 		paint(segs[len(segs)-1].color, partials[part])
 		drawn++
 	}
-	paint(dimGray, strings.Repeat("░", barWidth-drawn))
-	b.WriteString(reset)
+	b.WriteString(emptyCells(drawn, compactAt) + reset)
 	return b.String()
 }

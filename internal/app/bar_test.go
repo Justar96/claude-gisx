@@ -24,28 +24,28 @@ func TestCtxBarFilledCount(t *testing.T) {
 		{-10, 0},  // clamped
 	}
 	for _, c := range cases {
-		got := countFilled(ctxBar(c.pct))
+		got := countFilled(ctxBar(c.pct, 0))
 		if got != c.want {
-			t.Errorf("ctxBar(%d) filled=%d, want %d", c.pct, got, c.want)
+			t.Errorf("ctxBar(%d, 0) filled=%d, want %d", c.pct, got, c.want)
 		}
 	}
 }
 
 func TestCtxBarPartialCell(t *testing.T) {
 	// 55% of 10 cells is 5.5: five full cells, then a half block.
-	if s := ansiRe.ReplaceAllString(ctxBar(55), ""); s != "█████▌░░░░" {
-		t.Errorf("ctxBar(55) should end its fill in a half block; got %q", s)
+	if s := ansiRe.ReplaceAllString(ctxBar(55, 0), ""); s != "█████▌░░░░" {
+		t.Errorf("ctxBar(55, 0) should end its fill in a half block; got %q", s)
 	}
 	// Every cell is drawn exactly once, whatever the fill.
 	for _, p := range []int{0, 3, 42, 50, 99, 100} {
-		if n := len([]rune(ansiRe.ReplaceAllString(ctxBar(p), ""))); n != barWidth {
-			t.Errorf("ctxBar(%d) is %d cells wide, want %d", p, n, barWidth)
+		if n := len([]rune(ansiRe.ReplaceAllString(ctxBar(p, 0), ""))); n != barWidth {
+			t.Errorf("ctxBar(%d, 0) is %d cells wide, want %d", p, n, barWidth)
 		}
 	}
 }
 
 func TestCtxBarResets(t *testing.T) {
-	s := ctxBar(50)
+	s := ctxBar(50, 0)
 	if !strings.HasSuffix(s, reset) {
 		t.Errorf("ctxBar should end with reset escape; got: %q", s)
 	}
@@ -97,13 +97,13 @@ func TestRemainingColor(t *testing.T) {
 // where each cell sits.
 func TestCtxBarSolidColor(t *testing.T) {
 	for _, p := range []int{10, 35, 60, 80, 95} {
-		s := ctxBar(p)
+		s := ctxBar(p, 0)
 		if !strings.HasPrefix(s, pctColor(p)) {
-			t.Errorf("ctxBar(%d) should open with pctColor(%d)", p, p)
+			t.Errorf("ctxBar(%d, 0) should open with pctColor(%d)", p, p)
 		}
 		for _, col := range []string{green, cyan, orange, yellow, red} {
 			if col != pctColor(p) && strings.Contains(s, col) {
-				t.Errorf("ctxBar(%d) mixes in a second fill color", p)
+				t.Errorf("ctxBar(%d, 0) mixes in a second fill color", p)
 			}
 		}
 	}
@@ -112,12 +112,12 @@ func TestCtxBarSolidColor(t *testing.T) {
 func TestCtxBarBy(t *testing.T) {
 	segs := []ctxSeg{{"system", 10, blue}, {"tools", 30, cyan}, {"messages", 60, magenta}}
 	// No breakdown: the plain single-color bar.
-	if ctxBarBy(40, nil) != ctxBar(40) {
+	if ctxBarBy(40, 0, nil) != ctxBar(40, 0) {
 		t.Error("without categories the bar should be ctxBar's")
 	}
 	// 55% of 10 cells: five whole cells split 1/1/3 by share (largest
 	// remainder), then a half block in the last category's color.
-	got := ctxBarBy(55, segs)
+	got := ctxBarBy(55, 0, segs)
 	if plain := ansiRe.ReplaceAllString(got, ""); plain != "█████▌░░░░" {
 		t.Errorf("ctxBarBy(55) = %q, want the same length as ctxBar", plain)
 	}
@@ -127,12 +127,35 @@ func TestCtxBarBy(t *testing.T) {
 	}
 	// No floor: a sliver of a category doesn't take a whole cell.
 	tiny := []ctxSeg{{"agents", 1, blue}, {"messages", 999, magenta}}
-	if got := ctxBarBy(50, tiny); strings.Contains(got, blue) {
+	if got := ctxBarBy(50, 0, tiny); strings.Contains(got, blue) {
 		t.Errorf("a 0.1%% category drew a cell: %q", ansiRe.ReplaceAllString(got, ""))
 	}
 	for _, p := range []int{0, 3, 42, 99, 100, 150} {
-		if n := len([]rune(ansiRe.ReplaceAllString(ctxBarBy(p, segs), ""))); n != barWidth {
+		if n := len([]rune(ansiRe.ReplaceAllString(ctxBarBy(p, 0, segs), ""))); n != barWidth {
 			t.Errorf("ctxBarBy(%d) is %d cells wide, want %d", p, n, barWidth)
+		}
+	}
+}
+
+// Past the point where auto-compact fires, empty cells are the autocompact
+// buffer /context shows, in a shade of their own.
+func TestCtxBarCompactBuffer(t *testing.T) {
+	for _, c := range []struct {
+		pct, compactAt int
+		want           string
+	}{
+		{62, 917, "██████▏░░▒"}, // 400k window, compacts at 367k
+		{50, 835, "█████░░░▒▒"}, // 200k window, compacts at 167k
+		{30, 967, "███░░░░░░░"}, // 1M window: the buffer is under half a cell
+		{30, 0, "███░░░░░░░"},   // auto-compact off
+		{95, 917, "█████████▌"},
+	} {
+		if got := ansiRe.ReplaceAllString(ctxBar(c.pct, c.compactAt), ""); got != c.want {
+			t.Errorf("ctxBar(%d, %d) = %q, want %q", c.pct, c.compactAt, got, c.want)
+		}
+		segs := []ctxSeg{{"messages", 1, magenta}}
+		if got := ansiRe.ReplaceAllString(ctxBarBy(c.pct, c.compactAt, segs), ""); got != c.want {
+			t.Errorf("ctxBarBy(%d, %d) = %q, want %q", c.pct, c.compactAt, got, c.want)
 		}
 	}
 }

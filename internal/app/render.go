@@ -41,8 +41,18 @@ type workspaceInfo struct {
 	GitWorktree string `json:"git_worktree,omitempty"`
 }
 type contextInfo struct {
-	UsedPercentage    *float64 `json:"used_percentage,omitempty"`
-	ContextWindowSize int      `json:"context_window_size,omitempty"`
+	// Since v2.1.33x a share of the auto-compact window, not of
+	// context_window_size, which stays the model's full window.
+	UsedPercentage    *float64      `json:"used_percentage,omitempty"`
+	ContextWindowSize int           `json:"context_window_size,omitempty"`
+	CurrentUsage      *currentUsage `json:"current_usage,omitempty"`
+}
+
+// currentUsage is the last response's usage: what the context holds now.
+type currentUsage struct {
+	InputTokens              int64 `json:"input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 }
 type costInfo struct {
 	TotalCostUSD    float64 `json:"total_cost_usd,omitempty"`
@@ -104,10 +114,6 @@ func renderStatusline(stdinJSON string) {
 	if data.Model != nil && data.Model.DisplayName != "" {
 		modelName = shortModelName(data.Model.DisplayName)
 	}
-	pctUsed := 0
-	if data.ContextWindow != nil && data.ContextWindow.UsedPercentage != nil {
-		pctUsed = int(*data.ContextWindow.UsedPercentage)
-	}
 	ctxSize := 200_000
 	if data.ContextWindow != nil && data.ContextWindow.ContextWindowSize > 0 {
 		ctxSize = data.ContextWindow.ContextWindowSize
@@ -164,30 +170,26 @@ func renderStatusline(stdinJSON string) {
 	}
 	cs := computeCompactState(ctxSize, modelID, projectDir)
 	// The gisx mod's copy of /context, when it's installed: the window by
-	// category, and the point auto-compact fires as Claude Code itself works
-	// it out. That beats our reading of the settings — the buffer it keeps
-	// below the window has changed between releases — and covers a window
-	// Claude Code tunes itself, which settings can't.
+	// category, the window Claude Code picked when it's on "auto", and the
+	// point auto-compact fires as Claude Code itself works it out.
 	cm := loadCtxMap(data.SessionID)
-	if cm != nil && !cs.off && cm.AutoCompactThreshold != nil && *cm.AutoCompactThreshold > 0 {
-		cs.threshold = int(*cm.AutoCompactThreshold)
-	}
+	cv := resolveCtx(data.ContextWindow, ctxSize, cs, cm)
 	// The prefix a cold cache would rewrite is the prompt idle compaction
 	// measures; before Claude Code reports it, the context in use stands in.
-	var prompt int64
+	prompt := cv.tokens
 	if pc := data.PromptCache; pc != nil && pc.RecacheIfCold != nil && *pc.RecacheIfCold > 0 {
 		prompt = *pc.RecacheIfCold
-	} else if data.ContextWindow != nil && data.ContextWindow.UsedPercentage != nil {
-		prompt = int64(*data.ContextWindow.UsedPercentage / 100 * float64(ctxSize))
+	} else if prompt == 0 {
+		prompt = int64(cv.pct) * int64(cv.window) / 100
 	}
 	idleAt := idleCompactAt(data.PromptCache, prompt, cs, projectDir)
-	// With auto-compact configured, the bar measures the runway to the
-	// compaction point rather than the model's full window: 100% is where
-	// Claude Code compacts, the same denominator its own "% left" uses.
-	barPct, barLabel := pctUsed, fmtCtxLabel(ctxSize)
-	if cs.threshold > 0 && data.ContextWindow != nil && data.ContextWindow.UsedPercentage != nil {
-		used := *data.ContextWindow.UsedPercentage / 100 * float64(ctxSize)
-		barPct, barLabel = int(used*100/float64(cs.threshold)), fmtCtxLabel(cs.threshold)
+	// The bar is the window Claude Code measures against, as /context draws
+	// it: 100% is the auto-compact window, and the cells past the point where
+	// it compacts are the autocompact buffer.
+	barPct, barLabel := cv.pct, fmtCtxLabel(cv.window)
+	compactAt := 0
+	if cv.threshold > 0 {
+		compactAt = cv.threshold * 1000 / cv.window
 	}
 	dir := filepath.Base(cwd)
 	dur := fmtDuration(durationMs)
@@ -207,7 +209,7 @@ func renderStatusline(stdinJSON string) {
 	// The fill's length is the live payload's; its colors are the last
 	// breakdown the mod sent, a turn behind at most. The percentage keeps its
 	// threshold color, so the warning survives the category colors.
-	L.WriteString(sep + ctxBarBy(barPct, ctxSegments(cm)) + " " + pctColor(barPct) + fmt.Sprintf("%d%%", barPct) + reset +
+	L.WriteString(sep + ctxBarBy(barPct, compactAt, ctxSegments(cm)) + " " + pctColor(barPct) + fmt.Sprintf("%d%%", barPct) + reset +
 		dim + "/" + reset + dimGray + barLabel + reset)
 	if cs.off {
 		L.WriteString(" " + dimGray + "compact:off" + reset)
